@@ -11,8 +11,23 @@ from .model import predict_from_export
 from .train import main as train_main
 
 
+def load_model(path: str):
+    """Load a saved model, or train on the committed sample when it is absent."""
+    from pathlib import Path
+
+    if Path(path).exists():
+        return joblib.load(path)
+    from .data import load_sample
+    from .model import build_pipeline
+    frame = load_sample()
+    pipeline = build_pipeline(max_features=50_000).fit(frame["text"], frame["category"])
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(pipeline, path)
+    return pipeline
+
+
 def cmd_predict(args) -> int:
-    pipeline = joblib.load(args.model)
+    pipeline = load_model(args.model)
     if args.text:
         texts = [args.text]
     else:
