@@ -22,4 +22,4 @@ jobs:
       - name: Test
         run: python -m pytest -q
       - name: Train on the committed sample (offline path)
-        run: python -m news train --sample --max-features 50000 --report-out /tmp/metrics.json --card-out /tmp/card.md --export-out /tmp/model.json --model-out /tmp/model.joblib
+        run: python -m news train --sample --max-features 50000
