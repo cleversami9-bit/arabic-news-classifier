@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مصنّف الأخبار العربية — عرض حي</title>
+<style>
+  :root { --ink:#101820; --muted:#5c6b7a; --line:#e1e8ef; --accent:#0b5d8a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#f6f8fa; color:var(--ink);
+         font:16px/1.7 "Segoe UI",Tahoma,-apple-system,sans-serif; }
+  main { max-width:920px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:26px; margin:0 0 6px; }
+  .sub { color:var(--muted); margin:0 0 22px; font-size:15px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:18px; }
+  textarea { width:100%; min-height:130px; padding:12px; border:1px solid var(--line);
+             border-radius:9px; font:inherit; resize:vertical; }
+  .examples { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 0; }
+  .examples button { border:1px solid var(--line); background:#f9fbfd; border-radius:999px;
+                     padding:5px 12px; font:inherit; font-size:13px; cursor:pointer; color:var(--muted); }
+  .result { margin-top:16px; }
+  .top { font-size:22px; font-weight:700; color:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:14px; margin-top:12px; }
+  th,td { text-align:right; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; }
+  .bar { height:8px; background:#eef3f7; border-radius:999px; overflow:hidden; }
+  .bar span { display:block; height:100%; background:var(--accent); }
+  footer { color:var(--muted); font-size:13px; }
+  code { background:#eef3f7; padding:1px 5px; border-radius:5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>مصنّف الأخبار العربية — عرض حي</h1>
+  <p class="sub">الصق نص خبر عربي، والتقييم يتم داخل المتصفح من معاملات النموذج المدرَّب على مجموعة SANAD (141,807 مقالاً، سبع فئات).</p>
+
+  <section class="card">
+    <textarea id="text" placeholder="اكتب أو الصق نص الخبر هنا…"></textarea>
+    <div class="examples" id="examples"></div>
+    <div class="result">
+      <div class="top" id="top">—</div>
+      <table><tbody id="rows"></tbody></table>
+    </div>
+  </section>
+
+  <footer>
+    كل الأرقام محسوبة في المتصفح من <code>model.json</code>، وهو تصدير لمعاملات النموذج الخطي
+    (TF-IDF + SGD). يغطي التصدير أقوى 8,000 كلمة من مفردات النموذج، فالكلمات خارجها تُهمَل هنا
+    بينما يستخدمها النموذج في بايثون. الدقة على بيانات محجوزة: 94.7%.
+  </footer>
+</main>
+<script>
+let model = null;
+const el = id => document.getElementById(id);
+
+const EXAMPLES = [
+  "أعلن البنك المركزي اليوم عن رفع أسعار الفائدة بواقع 25 نقطة أساس بعد اجتماع لجنة السياسة النقدية.",
+  "حقق الفريق فوزاً كبيراً على منافسه بثلاثة أهداف مقابل هدف في مباراة الدور النهائي.",
+  "كشفت دراسة طبية حديثة أن النوم المنتظم يقلل خطر الإصابة بأمراض القلب بنسبة ملحوظة.",
+  "أطلقت الشركة تحديثاً جديداً لنظام التشغيل يتضمن تحسينات في الأداء وحماية أفضل للبيانات.",
+  "أكد المسؤولون أن المحادثات ستستأنف الأسبوع المقبل في مقر الأمم المتحدة."
+];
+
+function normalize(text) {
+  text = text.toLowerCase();
+  text = text.replace(/[\u064B-\u0652\u0670\u06D6-\u06ED]/g, "");
+  text = text.replace(/\u0640/g, "");
+  text = text.replace(/[\u0622\u0623\u0625\u0671]/g, "\u0627");
+  text = text.replace(/\u0649/g, "\u064A").replace(/\u0629/g, "\u0647");
+  return text;
+}
+
+function tokenize(text) {
+  const stop = new Set(model.stopwords);
+  return normalize(text)
+    .split(/[^\p{L}\p{N}_\u0621-\u064A]+/u)
+    .filter(t => t.length > 1 && !stop.has(t));
+}
+
+function classify(text) {
+  const index = new Map();
+  model.terms.forEach((term, i) => index.set(term, i));
+  const counts = new Map();
+  tokenize(text).forEach(token => {
+    if (index.has(token)) counts.set(token, (counts.get(token) || 0) + 1);
+  });
+  const vector = new Float64Array(model.terms.length);
+  counts.forEach((count, token) => {
+    const i = index.get(token);
+    vector[i] = (1 + Math.log(count)) * model.idf[i];
+  });
+  let norm = 0;
+  for (let i = 0; i < vector.length; i++) norm += vector[i] * vector[i];
+  norm = Math.sqrt(norm) || 1;
+  const scores = model.classes.map((_, c) => {
+    let z = model.intercepts[c];
+    for (let i = 0; i < vector.length; i++) {
+      if (vector[i]) z += model.weights[i][c] * (vector[i] / norm);
+    }
+    return z;
+  });
+  const max = Math.max(...scores);
+  const exps = scores.map(z => Math.exp(z - max));
+  const sum = exps.reduce((a, b) => a + b, 0);
+  return model.classes.map((name, i) => ({ name, p: exps[i] / sum }))
+    .sort((a, b) => b.p - a.p);
+}
+
+const ARABIC = { Tech: "تقنية", Finance: "اقتصاد", Politics: "سياسة", Religion: "دين",
+                 Medical: "طب", Culture: "ثقافة", Sports: "رياضة" };
+
+function render() {
+  const text = el("text").value.trim();
+  if (!model || text.length < 10) { el("top").textContent = "—"; el("rows").innerHTML = ""; return; }
+  const ranked = classify(text);
+  el("top").textContent = `${ARABIC[ranked[0].name] || ranked[0].name} · ${(ranked[0].p * 100).toFixed(1)}%`;
+  el("rows").innerHTML = ranked.map(row => `
+    <tr>
+      <td style="width:90px">${ARABIC[row.name] || row.name}</td>
+      <td style="width:60px">${(row.p * 100).toFixed(1)}%</td>
+      <td><div class="bar"><span style="width:${(row.p * 100).toFixed(1)}%"></span></div></td>
+    </tr>`).join("");
+}
+
+fetch("model.json").then(r => r.json()).then(data => {
+  model = data;
+  el("examples").innerHTML = EXAMPLES
+    .map((text, i) => `<button data-i="${i}">مثال ${i + 1}</button>`).join("");
+  el("examples").addEventListener("click", event => {
+    const i = event.target.getAttribute("data-i");
+    if (i === null) return;
+    el("text").value = EXAMPLES[Number(i)];
+    render();
+  });
+  el("text").addEventListener("input", render);
+  el("text").value = EXAMPLES[0];
+  render();
+});
+</script>
+</body>
+</html>
